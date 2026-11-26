@@ -1,0 +1,51 @@
+[gd_scene load_steps=10 format=3]
+
+[ext_resource type="PackedScene" path="res://character/Model/characterMedium.fbx" id="1_model"]
+[ext_resource type="Texture2D" path="res://character/phaix_skin.png" id="2_skin"]
+[ext_resource type="AnimationLibrary" path="res://character/Animations/idle.fbx" id="3_idle"]
+[ext_resource type="AnimationLibrary" path="res://character/Animations/run.fbx" id="4_run"]
+[ext_resource type="AnimationLibrary" path="res://character/made.tres" id="5_made"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_skin"]
+albedo_texture = ExtResource("2_skin")
+
+[sub_resource type="AnimationNodeAnimation" id="Animation_idle"]
+animation = &"idle/Root|Idle"
+
+[sub_resource type="AnimationNodeAnimation" id="Animation_walk"]
+animation = &"made/Walk"
+
+[sub_resource type="AnimationNodeAnimation" id="Animation_run"]
+animation = &"run/Root|Run"
+
+[sub_resource type="AnimationNodeBlendSpace1D" id="BlendSpace_move"]
+min_space = 0.0
+max_space = 5.0
+snap = 0.1
+value_label = "speed"
+sync_mode = 2
+blend_point_0/node = SubResource("Animation_idle")
+blend_point_0/pos = 0.0
+blend_point_1/node = SubResource("Animation_walk")
+blend_point_1/pos = 2.0
+blend_point_2/node = SubResource("Animation_run")
+blend_point_2/pos = 5.0
+
+[node name="Character" instance=ExtResource("1_model")]
+
+[node name="Root" parent="." index="0"]
+transform = Transform3D(48, 0, 0, 0, 0, 48, 0, -48, 0, 0, 0, 0)
+
+[node name="characterMedium" parent="Root/Skeleton3D" index="0"]
+layers = 4
+surface_material_override/0 = SubResource("StandardMaterial3D_skin")
+
+[node name="AnimationPlayer" type="AnimationPlayer" parent="." index="1"]
+libraries/idle = ExtResource("3_idle")
+libraries/run = ExtResource("4_run")
+libraries/made = ExtResource("5_made")
+autoplay = &"idle/Root|Idle"
+
+[node name="AnimationTree" type="AnimationTree" parent="." index="2"]
+tree_root = SubResource("BlendSpace_move")
+anim_player = NodePath("../AnimationPlayer")

@@ -1,0 +1,139 @@
+extends Node3D
+
+const PORT := 7777 ## Any free port above 1024. The host and every client use the same one.
+const MAX_PLAYERS := 6 ## The host and five clients.
+const NAME_LENGTH := 16 ## The longest name the host keeps.
+const PLAYER := preload("res://steps/step_01_names_and_list/player.tscn")
+
+## Where this game is. The host decides, every client follows.
+enum State { MENU, LOBBY }
+
+var state := State.MENU
+## Who is in the lobby: peer id -> { "name": String }. Only the host changes it, and every game gets a copy.
+var lobby: Dictionary = {}
+
+@onready var menu: Control = $UI/Menu
+@onready var player_name: LineEdit = $UI/Menu/Box/Name
+@onready var address: LineEdit = $UI/Menu/Box/Address
+@onready var status: Label = $UI/Status
+@onready var lobby_panel: Control = $UI/Lobby
+@onready var title: Label = $UI/Lobby/Box/Title
+@onready var list: VBoxContainer = $UI/Lobby/Box/List
+@onready var players: Node3D = $Players
+@onready var spawns: Node3D = $Spawns
+@onready var spawner: MultiplayerSpawner = $PlayerSpawner
+
+func _ready() -> void:
+	spawner.spawn_function = make_player
+	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+	multiplayer.connected_to_server.connect(_on_connected_to_server)
+	multiplayer.connection_failed.connect(_on_connection_failed)
+
+## The Host button: this game opens the port and waits for clients.
+func host() -> void:
+	var peer := ENetMultiplayerPeer.new()
+	var error := peer.create_server(PORT, MAX_PLAYERS - 1)
+	if error != OK:
+		status.text = "Could not host: %s" % error_string(error)
+		return
+	multiplayer.multiplayer_peer = peer
+	menu.hide()
+	state = State.LOBBY
+	lobby = { 1: { "name": clean_name(player_name.text) } } ## The host's peer id is always 1.
+	publish()
+
+## The Join button: connect to the host at the address in the field.
+func join() -> void:
+	var peer := ENetMultiplayerPeer.new()
+	var error := peer.create_client(address.text, PORT)
+	if error != OK:
+		status.text = "Could not join: %s" % error_string(error)
+		return
+	multiplayer.multiplayer_peer = peer
+	menu.hide()
+	status.text = "Joining %s ..." % address.text
+
+func show_status() -> void:
+	var role := "Host" if multiplayer.is_server() else "Client"
+	var peer_id := multiplayer.get_unique_id()
+	status.text = "%s, peer %d" % [role, peer_id]
+
+## A client is connected: it tells the host its name.
+func _on_connected_to_server() -> void:
+	send_name.rpc_id(1, player_name.text)
+
+## Only the host reacts: someone left, so the list loses them.
+func _on_peer_disconnected(id: int) -> void:
+	if multiplayer.is_server():
+		lobby.erase(id)
+		remove_player(id)
+		publish()
+
+func _on_connection_failed() -> void:
+	multiplayer.multiplayer_peer = null
+	menu.show()
+	status.text = "Could not connect to %s" % address.text
+
+## A client sends its name. Any peer may call this on the host, so the host cleans the name and takes the sender from the connection.
+@rpc("any_peer", "reliable")
+func send_name(text: String) -> void:
+	if not multiplayer.is_server() or state != State.LOBBY:
+		return
+	var id := multiplayer.get_remote_sender_id()
+	if lobby.has(id):
+		return
+	lobby[id] = { "name": clean_name(text) }
+	publish()
+
+## The host's list goes to every game, the host's own included, and every game draws it.
+@rpc("authority", "call_local", "reliable")
+func show_lobby(entries: Dictionary) -> void:
+	lobby = entries
+	state = State.LOBBY
+	lobby_panel.show()
+	show_status()
+	redraw()
+
+func publish() -> void:
+	show_lobby.rpc(lobby)
+
+## The host keeps names short, never empty, and different from each other.
+func clean_name(text: String) -> String:
+	var base := text.strip_edges().substr(0, NAME_LENGTH)
+	if base.is_empty():
+		base = "Player"
+	var taken: Array = lobby.values().map(func(entry: Dictionary) -> String: return entry.name)
+	var clean := base
+	var number := 2
+	while clean in taken:
+		clean = "%s %d" % [base, number]
+		number += 1
+	return clean
+
+## Draws the list: one row for each player in the lobby.
+func redraw() -> void:
+	title.text = "Lobby: %d of %d" % [lobby.size(), MAX_PLAYERS]
+	for row: Node in list.get_children():
+		row.queue_free()
+	for id: int in lobby:
+		var row := Label.new()
+		row.text = "%s%s" % [lobby[id].name, "  (host)" if id == 1 else ""]
+		list.add_child(row)
+
+## Only the host spawns. The spawner then makes the same body on every client.
+func add_player(id: int) -> void:
+	spawner.spawn([id, players.get_child_count()])
+
+func remove_player(id: int) -> void:
+	var player := players.get_node_or_null(str(id))
+	if player != null:
+		player.queue_free()
+
+## Runs on the host and on every client, with the same data: [peer id, slot].
+func make_player(data: Array) -> Node:
+	var player := PLAYER.instantiate() as Node3D
+	player.name = str(data[0])
+	player.transform = spawns.get_child(data[1]).transform
+	player.set("tag_text", "Host" if data[1] == 0 else "Client %d" % data[1])
+	player.set("look", data[1])
+	return player
